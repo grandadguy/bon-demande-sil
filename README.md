@@ -60,3 +60,24 @@ bunx nx run worker:semgrep   # depuis la racine
 Déploiement : worker des Workflows construit depuis un commit poussé (voir
 `deploy/docker/Dockerfile.worker`) ; lancer les workflows par API ou Studio avec les entrées
 ci-dessus.
+
+## Application opérateur (quarantaine)
+
+Petite web app locale (`apps/operator`, FastAPI) : elle lit `quarantaine_sil.csv` en direct
+(raw GitHub, sans jeton pour un dépôt public), affiche les bons `QUARANTAINE` avec leurs
+champs manquants surlignés, et déclenche `finalisation_sil` après correction par l'opérateur.
+Le JSON final (`PRET_ENVOI_SIL`) est affiché avec un bouton copier ; le CSV est mis à jour par
+le workflow seul (`ENVOYE_SIL`).
+
+Configuration (même `.env` que le worker) : `SIL_GITHUB_REPO`, `SIL_GITHUB_REF`,
+`SIL_QUARANTAINE_CSV_PATH`, `DEPLOYMENT_NAME`, `MISTRAL_API_KEY` ; `GITHUB_TOKEN` optionnel
+si le dépôt est privé.
+
+```bash
+uv sync --all-packages
+uv run --all-packages uvicorn app_operator.main:app --host 127.0.0.1 --port 8000
+```
+
+Puis ouvrir http://localhost:8000. Écoute locale uniquement, sans authentification :
+prototype sur données fictives — ne pas exposer ni y placer de vraies données patient
+(le dépôt de quarantaine est public).
