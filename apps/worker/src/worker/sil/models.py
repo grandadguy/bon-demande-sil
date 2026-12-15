@@ -20,6 +20,8 @@ COLONNES_QUARANTAINE = [
     "prescripteur",
     "date_demande",
     "examens_ou_actes",
+    "examens_codes_nabm",
+    "examens_non_codes",
     "urgent",
 ]
 
@@ -73,6 +75,15 @@ class ResultatExtraction(BaseModel):
     erreur: str | None = None
 
 
+class CodeExamen(BaseModel):
+    """Un examen/acte et son code NABM validé."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    examen: str
+    code: str
+
+
 class ChampsCorriges(BaseModel):
     """Champs complétés ou corrigés par l'opérateur pour un id_bon en quarantaine."""
 
@@ -85,6 +96,7 @@ class ChampsCorriges(BaseModel):
     prescripteur: str | None = None
     date_demande: str | None = None
     examens_ou_actes: list[str] | None = None
+    examens_codes_nabm: list[CodeExamen] | None = None
     urgent: bool | None = None
 
 
@@ -105,9 +117,17 @@ class ResultatFinalisation(BaseModel):
 
 
 def champs_manquants_completude(
-    *, patient_nom: str | None, date_naissance: str | None, examens_ou_actes: list[str] | None
+    *,
+    patient_nom: str | None,
+    date_naissance: str | None,
+    examens_ou_actes: list[str] | None,
+    examens_non_codes: list[str] | None = None,
 ) -> list[str]:
-    """Champs exigés par la règle de complétude du bon qui manquent encore."""
+    """Champs exigés par la règle de complétude du bon qui manquent encore.
+
+    `examens_non_codes` non vide ajoute le marqueur `examens_non_codes` : un examen sans code
+    NABM rend le bon incomplet, tout comme un champ illisible.
+    """
     manquants: list[str] = []
     if not patient_nom:
         manquants.append("patient_nom")
@@ -115,10 +135,14 @@ def champs_manquants_completude(
         manquants.append("date_naissance")
     if not examens_ou_actes:
         manquants.append("examens_ou_actes")
+    if examens_non_codes:
+        manquants.append("examens_non_codes")
     return manquants
 
 
-def construire_payload_sil(id_bon: str, extrait: BonExtrait) -> dict[str, Any]:
+def construire_payload_sil(
+    id_bon: str, extrait: BonExtrait, examens_codes_nabm: list[dict[str, str]] | None = None
+) -> dict[str, Any]:
     """Payload JSON prêt pour le SIL depuis un extrait complet."""
     return _payload_sil(
         id_bon,
@@ -128,6 +152,7 @@ def construire_payload_sil(id_bon: str, extrait: BonExtrait) -> dict[str, Any]:
         prescripteur=extrait.prescripteur,
         date_demande=extrait.date_demande,
         examens_ou_actes=extrait.examens_ou_actes,
+        examens_codes_nabm=examens_codes_nabm or [],
         urgent=extrait.urgent,
     )
 
@@ -142,6 +167,7 @@ def construire_payload_sil_depuis_ligne(id_bon: str, ligne: dict[str, Any]) -> d
         prescripteur=ligne.get("prescripteur"),
         date_demande=ligne.get("date_demande"),
         examens_ou_actes=ligne.get("examens_ou_actes"),
+        examens_codes_nabm=ligne.get("examens_codes_nabm") or [],
         urgent=ligne.get("urgent"),
     )
 
@@ -159,6 +185,8 @@ def construire_ligne_quarantaine(
     prescripteur: str | None,
     date_demande: str | None,
     examens_ou_actes: list[str],
+    examens_codes_nabm: list[dict[str, str]] | None = None,
+    examens_non_codes: list[str] | None = None,
     urgent: bool | None,
 ) -> dict[str, Any]:
     """Ligne de quarantaine typée, dans l'ordre des colonnes du CSV."""
@@ -174,6 +202,8 @@ def construire_ligne_quarantaine(
         "prescripteur": prescripteur,
         "date_demande": date_demande,
         "examens_ou_actes": examens_ou_actes,
+        "examens_codes_nabm": examens_codes_nabm or [],
+        "examens_non_codes": examens_non_codes or [],
         "urgent": urgent,
     }
 
@@ -187,6 +217,11 @@ def fusionner_champs_corriges(ligne: dict[str, Any], corrections: ChampsCorriges
             fusionnee[champ] = valeur
     if corrections.examens_ou_actes is not None:
         fusionnee["examens_ou_actes"] = corrections.examens_ou_actes
+    if corrections.examens_codes_nabm is not None:
+        fusionnee["examens_codes_nabm"] = [
+            {"examen": code_examen.examen, "code": code_examen.code}
+            for code_examen in corrections.examens_codes_nabm
+        ]
     if corrections.urgent is not None:
         fusionnee["urgent"] = corrections.urgent
     return fusionnee

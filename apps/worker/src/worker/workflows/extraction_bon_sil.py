@@ -24,6 +24,7 @@ from worker.sil.models import (
     construire_ligne_quarantaine,
     construire_payload_sil,
 )
+from worker.sil.nabm import coder_examens_nabm
 from worker.sil.quarantaine import maj_ligne_quarantaine
 
 FORMATS_SUPPORTES = (".jpg", ".jpeg", ".png", ".pdf")
@@ -68,6 +69,13 @@ class ExtractionBonSil:
             await journaliser_echec(id_bon=data.id_bon, erreur=message, reponse_brute=reponse_brute)
             return ResultatExtraction(id_bon=data.id_bon, statut="ECHEC_CONTROLE", erreur=message)
 
+        codages: list[dict[str, str]] = []
+        examens_non_codes: list[str] = []
+        if extrait.examens_ou_actes:
+            transcodage = await coder_examens_nabm(extrait.examens_ou_actes)
+            codages = transcodage["codages"]
+            examens_non_codes = transcodage["non_codes"]
+
         manquants = list(
             dict.fromkeys(
                 extrait.champs_illisibles
@@ -77,11 +85,12 @@ class ExtractionBonSil:
                         extrait.date_naissance if _date_naissance_valide(extrait.date_naissance) else None
                     ),
                     examens_ou_actes=extrait.examens_ou_actes,
+                    examens_non_codes=examens_non_codes,
                 )
             )
         )
         if not manquants:
-            payload = construire_payload_sil(data.id_bon, extrait)
+            payload = construire_payload_sil(data.id_bon, extrait, codages)
             return ResultatExtraction(id_bon=data.id_bon, statut=STATUT_PRET_ENVOI_SIL, payload_sil=payload)
 
         ligne = construire_ligne_quarantaine(
@@ -96,6 +105,8 @@ class ExtractionBonSil:
             prescripteur=extrait.prescripteur,
             date_demande=extrait.date_demande,
             examens_ou_actes=extrait.examens_ou_actes,
+            examens_codes_nabm=codages,
+            examens_non_codes=examens_non_codes,
             urgent=extrait.urgent,
         )
         ligne_ecrite = await maj_ligne_quarantaine(ligne)

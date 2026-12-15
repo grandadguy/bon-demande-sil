@@ -157,6 +157,8 @@ def defusionner_ligne(ligne: dict[str, str]) -> dict[str, Any]:
         "prescripteur": ligne.get("prescripteur") or None,
         "date_demande": ligne.get("date_demande") or None,
         "examens_ou_actes": _liste(ligne.get("examens_ou_actes", "")),
+        "examens_codes_nabm": _liste(ligne.get("examens_codes_nabm", "")),
+        "examens_non_codes": _liste(ligne.get("examens_non_codes", "")),
         "urgent": _booleen(ligne.get("urgent", "")),
     }
 
