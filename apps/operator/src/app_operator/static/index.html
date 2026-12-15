@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Opérateur — Quarantaine SIL</title>
+<style>
+  :root { --rouge: #c0392b; --vert: #1e8e3e; --gris: #666; }
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 60rem; color: #222; }
+  h1 { font-size: 1.3rem; }
+  .carte { border: 1px solid #ddd; border-radius: 8px; padding: 1rem 1.25rem; margin: 1rem 0; }
+  .entete { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+  .id-bon { font-weight: 700; font-size: 1.1rem; }
+  .horodatage { color: var(--gris); font-size: 0.85rem; }
+  .badge { display: inline-block; background: #fdecea; color: var(--rouge); border-radius: 4px;
+           padding: 0.1rem 0.5rem; font-size: 0.8rem; margin-left: 0.25rem; }
+  .champs { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 0.75rem; margin: 1rem 0; }
+  label { display: block; font-size: 0.8rem; color: var(--gris); }
+  input, select { width: 100%; box-sizing: border-box; padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px; }
+  .manquant input, .manquant select { border-color: var(--rouge); background: #fff7f6; }
+  button { padding: 0.5rem 1.2rem; border: 0; border-radius: 4px; background: #2563eb; color: #fff; cursor: pointer; }
+  button:disabled { background: #9db4e8; cursor: default; }
+  button.secondaire { background: #eee; color: #222; }
+  .resultat { margin-top: 0.75rem; }
+  pre { background: #f6f8fa; padding: 0.75rem; border-radius: 6px; overflow: auto; }
+  .ok { color: var(--vert); font-weight: 600; }
+  .erreur { color: var(--rouge); font-weight: 600; }
+  .message { color: var(--gris); }
+</style>
+</head>
+<body>
+<h1>Bons de demande en quarantaine
+  <button class="secondaire" id="rafraichir" onclick="charger()">Rafraîchir</button>
+</h1>
+<p class="message" id="message">Chargement…</p>
+<div id="liste"></div>
+<div class="resultat" id="resultat"></div>
+
+<script>
+const CHAMPS = [
+  ["patient_nom", "Nom"], ["patient_prenom", "Prénom"], ["date_naissance", "Naissance (AAAA-MM-JJ)"],
+  ["prescripteur", "Prescripteur"], ["date_demande", "Date demande"], ["examens_ou_actes", "Examens/actes (séparés par des virgules)"],
+];
+
+function lignesHtml(lignes) {
+  return lignes.map((l, i) => {
+    const manquants = (l.champs_manquants || []).map(c => `<span class="badge">${c}</span>`).join(" ");
+    const champs = CHAMPS.map(([champ, label]) => {
+      const valeur = champ === "examens_ou_actes" ? (l[champ] || []).join(", ") : (l[champ] ?? "");
+      const classe = (l.champs_manquants || []).includes(champ) ? "manquant" : "";
+      return `<div class="${classe}"><label>${label}</label>
+        <input id="champ-${i}-${champ}" value="${String(valeur).replaceAll('"', "&quot;")}"></div>`;
+    }).join("");
+    const urgent = l.urgent === true ? "true" : l.urgent === false ? "false" : "";
+    return `<div class="carte">
+      <div class="entete">
+        <span class="id-bon">${l.id_bon}</span>
+        <span class="horodatage">${l.horodatage || ""} · statut ${l.statut}</span>
+      </div>
+      <p class="message">Champs manquants : ${manquants || "aucun"}</p>
+      <div class="champs">${champs}
+        <div class="${(l.champs_manquants || []).includes("urgent") ? "manquant" : ""}">
+          <label>Urgent</label>
+          <select id="champ-${i}-urgent">
+            <option value="" ${urgent === "" ? "selected" : ""}>—</option>
+            <option value="true" ${urgent === "true" ? "selected" : ""}>true</option>
+            <option value="false" ${urgent === "false" ? "selected" : ""}>false</option>
+          </select>
+        </div>
+      </div>
+      <button id="btn-${i}" onclick="finaliser('${l.id_bon}', ${i})">Finaliser ${l.id_bon}</button>
+    </div>`;
+  }).join("");
+}
+
+async function charger() {
+  const message = document.getElementById("message");
+  const liste = document.getElementById("liste");
+  message.textContent = "Chargement…";
+  try {
+    const reponse = await fetch("/api/quarantaine");
+    const corps = await reponse.json();
+    if (!reponse.ok) { message.textContent = "Erreur : " + (corps.detail || reponse.status); liste.innerHTML = ""; return; }
+    liste.innerHTML = lignesHtml(corps.lignes);
+    message.textContent = corps.lignes.length
+      ? corps.lignes.length + " bon(s) en quarantaine"
+      : "Aucun bon en quarantaine — tout est parti au SIL ou le CSV est vide.";
+  } catch (erreur) {
+    message.textContent = "Erreur de connexion à l'app : " + erreur;
+  }
+}
+
+async function finaliser(idBon, index) {
+  const bouton = document.getElementById("btn-" + index);
+  const resultat = document.getElementById("resultat");
+  bouton.disabled = true;
+  if (!confirm("Finaliser " + idBon + " avec les champs saisis ?")) { bouton.disabled = false; return; }
+  const corps = { id_bon: idBon };
+  for (const [champ] of CHAMPS) {
+    const valeur = document.getElementById("champ-" + index + "-" + champ).value.trim();
+    if (champ === "examens_ou_actes") {
+      if (valeur) corps[champ] = valeur.split(",").map(s => s.trim()).filter(Boolean);
+    } else if (valeur !== "") {
+      corps[champ] = valeur;
+    }
+  }
+  const urgent = document.getElementById("champ-" + index + "-urgent").value;
+  if (urgent !== "") corps.urgent = urgent === "true";
+  try {
+    const reponse = await fetch("/api/finaliser", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps),
+    });
+    const donnees = await reponse.json();
+    if (!reponse.ok) {
+      resultat.innerHTML = `<p class="erreur">Échec : ${String(donnees.detail || reponse.status)}</p>`;
+    } else if (donnees.resultat && donnees.resultat.statut === "PRET_ENVOI_SIL") {
+      const json = JSON.stringify(donnees.resultat.payload_sil, null, 2);
+      resultat.innerHTML = `<p class="ok">${idBon} : prêt pour le SIL (CSV marqué ENVOYE_SIL)</p>
+        <pre id="json-final">${json.replace(/</g, "&lt;")}</pre>
+        <button class="secondaire" onclick="copier()">Copier le JSON</button>`;
+    } else {
+      const manquants = (donnees.resultat && donnees.resultat.champs_manquants || []).join(", ");
+      resultat.innerHTML = `<p class="erreur">${idBon} : encore incomplet${manquants ? " — manquants : " + manquants : ""}</p>`;
+    }
+  } catch (erreur) {
+    resultat.innerHTML = `<p class="erreur">Erreur : ${erreur}</p>`;
+  } finally {
+    bouton.disabled = false;
+    charger();
+  }
+}
+
+function copier() {
+  navigator.clipboard.writeText(document.getElementById("json-final").textContent);
+}
+
+charger();
+</script>
+</body>
+</html>
